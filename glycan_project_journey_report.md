@@ -94,7 +94,6 @@ The replies clarified what a credible project must address:
 - **Luc Thomès** warned about repeated motifs and unreliable predictions on novel glycans; he advised a modest scope and structural and biological checks.
 - **Daniel Bojar** stressed synthesizability, validation and poor reliability outside the training distribution. He pointed to SweetTalk and saw value in a modest project that identifies weaknesses and sharper questions.
 - **Frédérique Lisacek** also valued investigating weaknesses and better questions; she described GlycanGT as an opportunistic solution to a deeper problem.
-- **Luka Jincharadze** advised calling this my final project and acknowledging existing generation papers.
 
 Researchers found the question interesting but did not confirm that my proposed loop was feasible or biologically persuasive. Their feedback shifted my question from “which generator should I train?” to “how would I know it learned something useful?”
 
