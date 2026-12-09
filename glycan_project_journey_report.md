@@ -8,27 +8,27 @@
 
 ## Abstract
 
-I began with a practical question: if a machine-learning model can estimate whether a lectin binds a glycan, could a generative model use a lectin representation to propose glycans that are likely to bind it? The intended system would generate plausible glycan structures for a target lectin and rank them by predicted binding. I expected the main challenge to be designing the generator. As I read more, I found that the more difficult questions come earlier: what does “valid glycan” mean, how much independent structural diversity is available in binding data, whether released array measurements can be reused, and whether a predictor can reliably judge structures unlike those it has seen?
+I began with a practical question: could a model use a target lectin representation to generate plausible glycans and rank them by predicted binding? I expected the main challenge to be designing the generator. Research instead raised earlier questions: what counts as a valid glycan, how much structural diversity the binding data contain, whether array measurements can be reused, and whether a predictor can score unfamiliar structures reliably.
 
-I reviewed lectin–glycan prediction work, glycan datasets, grammar and parsing tools, and several kinds of glycan generation or structure inference. I also contacted researchers connected to these projects. Their responses supported the scientific interest of the question while repeatedly emphasizing data scarcity, biological validation, synthesizability, and surrogate-model reliability. The course guide requires every topic to pass eight qualification criteria, including an automated validity checker, immediately open data, compute feasibility, and a memorization audit. My current evidence does not establish that the original binding-conditioned project passes all eight. In particular, the functional data’s reuse license is unclear, no complete fast checker for biological plausibility was identified, and the required smoke test was not run. I therefore conclude that the original scope is not yet a defensible final-project choice under the guide. This is a qualification decision about this version of the project, not a conclusion that glycan generation is unimportant or impossible. A smaller structure- or motif-conditioned project remains a possible redesign.
+I reviewed prediction papers, datasets, grammar and parsing tools, and glycan generation or inference work, then contacted researchers in these areas. Their replies recognized the scientific interest but emphasized data scarcity, biological validation, synthesizability and predictor reliability. Under the course guide’s eight mandatory criteria, I could not establish that the original project passes: measurement reuse rights remain unclear, I found no complete fast checker for biological plausibility, and I did not run the required smoke test. I conclude this scope is not yet a defensible final project—not that glycan generation itself is unimportant or impossible. A smaller structure- or motif-conditioned project may be feasible.
 
 ## 1. How the question took shape
 
-My initial thought was straightforward. Lectins are proteins that recognize carbohydrate structures. Glycans are branched chains of sugar residues, and relatively small changes in the residues or in their connections can change recognition. If a model can learn a relationship between a lectin and a glycan, perhaps it can work in reverse: given the lectin, generate candidate glycans and rank them by predicted binding.
+My initial thought was simple: lectins recognize carbohydrate structures, and small changes in a glycan’s sugars or linkages can change recognition. If a model learns the relationship between a lectin and glycan, perhaps it can work in reverse by generating candidates for that lectin and ranking their predicted binding.
 
-That idea grew out of the difference I saw between **prediction** and **generation**. A classifier or regressor receives a protein and a glycan and predicts a label or response. A generator would have to construct a new glycan graph, including its residues, branches and linkages. For functional design, it would also need a reliable way to decide whether a candidate is desirable for the target lectin. I initially treated the predictor as if it could provide that answer. The literature review made me less confident: a high score from a model is only a high score from that model, and it may not mean experimentally measured binding.
+This reverses **prediction**: a classifier or regressor scores a supplied protein–glycan pair, while a generator constructs a new glycan graph. Functional design also needs a trustworthy way to judge candidates. I initially assumed the predictor could do this; I later recognized that a high model score need not mean experimentally measured binding.
 
 The project I first wanted to pursue can be stated as:
 
 > Given a target lectin representation, generate plausible candidate glycan structures and rank them by predicted binding to that lectin.
 
-This is a conditional inverse-design problem over structured outputs. The target is not an ordinary string. A glycan can be represented as a labelled, branched graph. Nodes correspond to monosaccharides; edges encode glycosidic connections, including acceptor positions and the alpha or beta configuration at the donor anomeric carbon. A text notation is a serialization of that structure, and different strings can sometimes encode the same graph.
+This is conditional inverse design over structured outputs, not ordinary text generation. A glycan is a labelled, branched graph: nodes are monosaccharides, and edges encode glycosidic connections, acceptor positions and alpha/beta configuration. Text notations serialize the graph, and distinct strings can represent the same structure.
 
-The intended model can be written as `G ~ pθ(G | P)`, where `P` represents a target lectin (for example, a sequence embedding), and `G` is a glycan graph. A separate scoring function `s(P,G)` would estimate binding, after which candidates could be ranked. This formulation already exposes two different claims: the generator proposes a structure, while the scorer estimates a biological response. Neither claim alone demonstrates real binding.
+Formally, the generator samples `G ~ pθ(G | P)`, where `P` represents the lectin (for example, a sequence embedding) and `G` is a glycan graph. A separate scorer `s(P,G)` estimates binding. Generation and scoring are distinct claims; neither demonstrates real binding.
 
 ## 2. Learning the domain and its constraints
 
-As I learned more about glycans, I understood why grammar matters. A plausible output must do more than contain valid characters or parse into a graph. It should have a connected and chemically coherent branching structure; use supported monosaccharides; specify compatible linkage positions and anomeric configurations; and avoid contradictory or incomplete connections. Depending on the project’s claim, it may also need to be biologically plausible or synthesizable.
+Grammar matters because valid characters or a parseable graph are not enough. An output should be connected and chemically coherent, use supported sugars and compatible linkage positions/anomeric configurations, and avoid contradictory or incomplete connections. Stronger claims also require biological plausibility or synthesizability.
 
 These are different levels of validity:
 
@@ -37,23 +37,21 @@ These are different levels of validity:
 3. **Chemical and biological plausibility:** are the proposed residues and linkages chemically coherent and plausible in the relevant biological context?
 4. **Experimental function:** does the molecule actually bind the target under a specified assay?
 
-Passing one level does not automatically pass the next. GlyLES can translate supported glycan notations to molecular representations, and RDKit can check aspects of the converted molecule. GlycoWork provides useful parsing and graph utilities. These are valuable building blocks, but I did not find evidence that any one of them is a complete, universal validator for biosynthetic plausibility and target-specific function. A grammar constrained decoder could enforce a restricted vocabulary and legal graph-building operations, but the grammar itself would have to be explicitly defined for the chosen subset. I therefore cannot honestly claim that “a glycan grammar” solves biological validity in general.
-
-This distinction became central to my decision. A fast parser can catch malformed output. It cannot certify that a glycan can be made, occurs naturally, or binds a lectin.
+Passing one level does not imply the next. GlyLES translates supported notations; RDKit checks aspects of converted molecules; GlycoWork provides parsing and graph utilities. These are useful components, but I found no universal checker for biosynthetic plausibility or function. A constrained decoder could enforce a defined subset’s vocabulary and graph rules, not prove that an output can be made, occurs naturally or binds a lectin.
 
 ## 3. What I found in prediction and classification
 
-Because I was considering a generator guided by predicted binding, binding-prediction studies became the most relevant starting point. I gave this literature particular attention, while keeping separate classification, regression and structural inference.
+Because predicted binding would guide the generator, binding-prediction studies became my main starting point. I distinguish classification, regression and structural inference.
 
-**LectinOracle** is the closest resource to my original functional idea. Lundstrøm, Korhonen, Lisacek and Bojar trained a model that combines a glycan graph representation with a fixed protein-language-model embedding to estimate lectin–glycan array responses. The paper reports 564,647 protein–glycan interaction records curated from 3,228 CFG arrays and 100 Imperial arrays. The released repository contains the `all_arrays.csv` and `all_meta.csv` files I had initially found, along with embeddings and a pretrained model. The CSVs can be opened directly in GitHub or downloaded from the official repository. They are useful, but the interaction-row count must not be mistaken for the number of distinct glycans: the audit found only 927 unique glycan structures and 1,392 lectins in this dataset. Nor does the repository’s MIT code license automatically establish reuse rights for every upstream measurement. The response values are array-based signals, not a universal solution-phase affinity scale.
+**LectinOracle** is closest to my idea. Lundstrøm, Korhonen, Lisacek and Bojar combine glycan graph features with fixed protein-language-model embeddings to predict array responses. The paper reports 564,647 interactions from 3,228 CFG and 100 Imperial arrays. Its repository includes the `all_arrays.csv` and `all_meta.csv` files I found, embeddings and a pretrained model; the CSVs are viewable or downloadable from GitHub. But those rows cover only 927 unique glycans and 1,392 lectins. The MIT code license does not establish reuse rights for upstream measurements, and array signals are not universal solution-phase affinities.
 
-Other work gave me a broader picture. **GlyNet** models protein–glycan interactions, while **CCARL** predicts lectin specificity using glycan subtree motifs. **SweetNet** is a graph-based representation and prediction model, including a viral hemagglutinin–glycan task; it is not a glycan generator. **GlycanML** provides a multi-task benchmark with prediction tasks including protein–glycan affinity. These projects show that prediction is an active area, but they do not by themselves establish that the available labels are adequate for learning a generator’s conditional distribution.
+**GlyNet** models protein–glycan interactions; **CCARL** predicts lectin specificity from glycan subtree motifs; **SweetNet** learns graph representations and predicts tasks including viral hemagglutinin binding; and **GlycanML** benchmarks multiple tasks, including affinity. These works establish active prediction research, not that available labels are sufficient for conditional generation.
 
-I also learned to avoid calling every binding model a classifier. Some predict continuous or transformed response values and should be treated as regression or ranking systems; others turn signals into classes or specificity labels. This matters because the generator would depend on the exact target score, assay context and uncertainty. A binding model’s ability to rank familiar examples is not the same as its ability to score novel structures reliably.
+I also learned not to call every binding model a classifier: some predict continuous responses, while others classify signals or specificity. The generator depends on the score, assay and uncertainty. Ranking familiar examples does not prove reliable scoring of novel structures.
 
 ## 4. The novelty question became narrower
 
-At first, I thought I had found a simple gap: binding classifiers existed, but a generator conditioned on a lectin embedding did not. The literature audit forced me to correct that wording. Several neighboring tasks already generate or infer glycan structures:
+At first, I thought binding classifiers existed but lectin-conditioned generation did not. The audit corrected this broad claim: several neighboring tasks already generate or infer glycans:
 
 | Work | What it does | Why it is not the exact project I proposed |
 |---|---|---|
@@ -64,11 +62,11 @@ At first, I thought I had found a simple gap: binding classifiers existed, but a
 | **SweetFold** (Sundar & Yang, 2026 preprint) | Predicts or generates 3D coordinates for a supplied glycan identity/topology. | It concerns conformation, not choosing a new glycan topology for target binding. |
 | **GlyContact** (Thomès et al., 2025) | Predicts torsion-angle distributions and related structural properties for a supplied glycan. | It is analysis/property prediction, not a complete topology generator or correlated conformer generator. |
 
-The defensible gap is therefore much narrower: **prospective design of new glycan topologies conditioned on a selected lectin or selectivity objective, with family-aware evaluation, explicit validity checks, near-duplicate analysis, and evidence that the scorer is not being exploited**. My audit did not find a named paper demonstrating that full loop with prospective experimental validation. That is not proof that no such work exists; it is a careful statement about what I found in the sources reviewed.
+The defensible gap is narrower: **prospective design of glycan topologies for a selected lectin or selectivity objective, evaluated by family, validity, near-duplicate and surrogate-exploitation checks**. I found no reviewed paper demonstrating this complete loop with prospective experimental validation; this describes my search, not proof that no such work exists.
 
 ## 5. Data I identified and what each dataset can support
 
-One of my useful discoveries was that the data situation depends on which version of the question I ask. Public structure data are easier to obtain than openly licensed, consistent functional binding data.
+The data depend on the task: public structure data are easier to obtain than openly licensed, consistent binding data.
 
 | Dataset or source | What it contains and reported size | Access and fit for my project |
 |---|---|---|
@@ -81,28 +79,28 @@ One of my useful discoveries was that the data situation depends on which versio
 | [**GlycoBART Zenodo release**](https://zenodo.org/records/15741423) | Paper reports 510,160 spectra and 3,590 glycan identities before described filtering; XLSX is 1,509,745,314 bytes and glycan CSV is 807,866 bytes. | CC BY 4.0, direct download. Relevant to spectrum-conditioned generation, not lectin-conditioned design. |
 | [**SweetTalk released CSV**](https://raw.githubusercontent.com/midas-wyss/sweettalk/master/datasets/combined_database_long.csv) | Current CSV has 21,296 records and 13,541 distinct literal target strings, while the paper reports 19,299 unique glycans. | Public, Apache-2.0 code repository; paper/release version mismatch and source-data rights need care. Useful for historical precedent, not a clean functional binding corpus. |
 
-The biggest data lesson was that “many rows” does not necessarily mean “many independent examples of the objects I want to generate.” LectinOracle has many interaction records but relatively few distinct glycan structures. Repeated measurements across proteins and arrays may help train a predictor, yet they do not create a broad universe of new glycan topologies. Data license, access, and the scientific meaning of the measured response are also separate questions.
+My main data lesson: many rows do not mean many distinct glycans. Repeated measurements may help a predictor but do not provide broad topology diversity. Licensing, access and what a signal means are separate questions.
 
 ## 6. Researcher feedback and what changed in my thinking
 
-I prepared a list of 49 researchers associated with relevant prediction, generation, benchmarking, structure and notation projects, then sent project emails from my Free University address. I received substantive replies from Aashish Satyajith, Akihiro Kitani, Zachary Klamer, Roman Joeres, Luc Thomès, Daniel Bojar and Frédérique Lisacek; Zach sent a follow-up. I also received automatic replies from Andrew Guy and Niclas Karlsson. In addition, Luka Jincharadze gave me practical feedback on how to describe this as a final/bachelor project and how to phrase the novelty claim. (The contact list records the researchers and project associations; it is separate from this report.)
+I compiled 49 relevant contacts and emailed them from my Free University account. Substantive replies came from Aashish Satyajith, Akihiro Kitani, Zachary Klamer, Roman Joeres, Luc Thomès, Daniel Bojar and Frédérique Lisacek (Zach followed up). Andrew Guy and Niclas Karlsson sent automatic replies. Luka Jincharadze advised me on describing this as a final/bachelor project and qualifying the novelty claim. The contact file lists researchers and project associations.
 
-The replies did not tell me simply to abandon the idea. They helped me see what a credible version would have to answer:
+The replies did not simply tell me to abandon the idea; they clarified what a credible version must address:
 
-- **Aashish Satyajith** thought the question was scientifically interesting, while pointing to data scarcity and possible transfer learning. He shared a related preprint on designing protein binders for glycoproteins, which is the reverse design direction.
-- **Akihiro Kitani**, a GlycanGT author, said the idea was worth exploring but that I needed to define a clear gap relative to existing work and account for LectinOracle’s limitations and limited glycan diversity.
-- **Zachary Klamer** asked what “conditioned” meant in practice and how a large list of predicted binders would be validated. He emphasized that combinatorial glycan space can be enormous while many formal combinations may be improbable. He saw experimental arrays as more meaningful validation and suggested that designing lectins for known glycans might be a more accessible reverse problem. His follow-up shared leads on mirror-image glycans and docking; I treat those as pointers for further reading, not as validated solutions to the project.
-- **Roman Joeres** said he did not know of a scaled in-silico glycan generator for this purpose, identified data scarcity as a major issue, and suggested contacting Peter Seeberger’s and Delbianco’s groups for biochemical glycan generation. He also recommended Daniel Bojar.
-- **Luc Thomès** warned that a narrow structure set could lead a generator to repeat familiar motifs, while the binding predictor might be least reliable on novel structures. He advised keeping a student project modest and checking both structural and biological plausibility.
-- **Daniel Bojar** stressed synthesizability and validation. He warned that an optimizer may find structures that score well because they resemble known binders, not because they truly bind, and that predictors may generalize poorly outside their training distribution. He also noted that a modest exploratory project can still be valuable if it identifies limitations and sharper future questions. He pointed me to SweetTalk as relevant prior work.
-- **Frédérique Lisacek** similarly encouraged careful exploration while emphasizing that identifying weaknesses and forming a better follow-up question could be a worthwhile student outcome. She characterized GlycanGT as an opportunistic solution relative to the deeper biological problem.
-- **Luka Jincharadze** correctly pointed out that I should describe this as my final project rather than a PhD project, and that my novelty wording should acknowledge the generation papers I had found.
+- **Aashish Satyajith** found the question interesting but noted data scarcity and possible transfer learning. He shared a related preprint on the reverse task: designing protein binders for glycoproteins.
+- **Akihiro Kitani**, a GlycanGT author, encouraged exploration while urging a clear gap and attention to LectinOracle’s limits and glycan diversity.
+- **Zachary Klamer** asked what “conditioned” means and how predicted binders would be validated. He noted that combinatorial space is enormous but many structures may be improbable, favored experimental arrays for validation, and suggested designing lectins for known glycans as a more accessible reverse task. His follow-up shared leads on mirror-image glycans and docking, which I treat as reading pointers, not solutions.
+- **Roman Joeres** knew of no scaled in-silico generator for this purpose, emphasized data scarcity, and suggested Seeberger’s and Delbianco’s groups for biochemical generation. He also recommended Daniel Bojar.
+- **Luc Thomès** warned that limited structures may lead to repeated motifs and that predictors may be least reliable on novel glycans. He advised a modest scope and checks for structural and biological plausibility.
+- **Daniel Bojar** stressed synthesizability, validation and poor out-of-distribution reliability: optimization may exploit similarities to known binders rather than real binding. He saw value in a modest project that identifies limitations and sharper questions, and pointed me to SweetTalk.
+- **Frédérique Lisacek** likewise valued careful exploration that identifies weaknesses and better questions, and described GlycanGT as an opportunistic solution to a deeper problem.
+- **Luka Jincharadze** advised calling this my final project, not a PhD project, and acknowledging existing generation papers.
 
-Across these conversations, I heard a consistent distinction: people found the scientific question interesting, but they did not confirm that my proposed training and evaluation loop would be feasible or biologically persuasive with the data I had. Their feedback shifted the main research challenge in my mind from “which generator should I train?” to “can I define a test that would tell me whether this generator learned anything useful?”
+Researchers found the question interesting but did not confirm that my proposed loop was feasible or biologically persuasive. Their feedback shifted my question from “which generator should I train?” to “how would I know it learned something useful?”
 
 ## 7. Qualification against the final-project requirements
 
-The course guide defines a pass/fail gate with eight criteria and requires all eight to be supported by primary-source evidence. I used it as the central test for the idea. This is a provisional audit, not a substitute for the empirical smoke test or the tutor’s review.
+The guide requires primary-source evidence for all eight pass/fail criteria. I used this gate as the central test; this provisional audit does not replace the smoke test or tutor review.
 
 | # | Required criterion | Assessment for the original lectin-conditioned project | Reason |
 |---|---|---|---|
@@ -115,21 +113,21 @@ The course guide defines a pass/fail gate with eight criteria and requires all e
 | 7 | Student-tier compute feasibility | **Fail / unverified** | Published full generator recipes are generally too large for the intended four-GPU-hour allowance or lack sufficient timing evidence. A reduced model could fit, but I did not run the required small pilot, timed setup or checker benchmark. Therefore I cannot report a pass. |
 | 8 | Exact duplication and trivial memorization protocol | **Pass in design, not executed** | Canonical graph matching, exact structure deduplication, family-level splits and nearest-neighbor comparisons provide a plausible protocol, but no outputs exist yet to audit. |
 
-Since all eight are mandatory, “partial” and “not established” count as unresolved, not as passes. The current proposal therefore does **not** qualify as written. This is the central conclusion of my report. It does not mean that glycan generation is a bad research direction; it means I cannot responsibly promise a binding-conditioned generator under this project’s requirements before resolving critical data, validity and compute questions.
+Because all eight are mandatory, “partial” and “not established” remain unresolved. The proposal therefore does **not** qualify as written. This does not make glycan generation a bad direction; it means the data, validity and compute questions must be resolved before I can promise this project.
 
-The guide also asks for relevance and headroom. Qualitatively, relevance is credible: several academic groups publish glycan prediction, representation and generation work, and glycan recognition is a real biological problem. The field is active across domain journals and machine-learning venues. Headroom is also real but complicated: prior art is more extensive than I first thought; the exact functional-generation gap is narrow; and evaluation is vulnerable to proxy-score exploitation and structural memorization. These observations support research interest, but they cannot rescue a project that has not passed the mandatory gate.
+Relevance is credible: academic groups publish in this area, and glycan recognition is a real biological problem. Headroom remains, but prior art is broader than I first thought, the functional-generation gap is narrow, and proxy exploitation and memorization complicate evaluation. These points support research interest but do not override the mandatory gate.
 
 ## 8. Feasibility, evaluation and a responsible next scope
 
-The required feasibility smoke test would need to download the actual intended subset; record its byte size, schema, usable example count and license; run the validity checker on at least 100 representative structures and report throughput; verify a fresh setup on the intended free/grant platform; record hardware, memory and elapsed time; and run a short training pilot. I have not done these steps. There are planning estimates in my research notes, but estimates are not smoke-test results. I also have not trained a model, generated candidate glycans, or evaluated binding prospectively.
+The required smoke test must record the chosen data’s size, schema, usable count and license; time a checker on at least 100 structures; verify fresh setup, hardware and memory; and run a short training pilot. I have done none of these. My notes contain estimates, not results; I have not trained a model, generated candidates or evaluated binding prospectively.
 
-If I or my teammate continue with the functional version, the evaluation should be designed before model training. At minimum it should separate lectins and structural families where possible; deduplicate canonical glycan graphs before splitting; compare a simple motif/tree sampler and mutation baseline with the learned generator; report parsing and graph-validity rates separately from biological plausibility; measure exact duplication and nearest training-neighbor similarity; test diversity and condition satisfaction; and freeze the binding predictor during generation. A second scorer or held-out assay would help reveal predictor exploitation. If no experimental follow-up is possible, conclusions must remain about predicted scores and structural properties, not actual binding.
+For a functional version, define evaluation before training: canonicalize before splitting; hold out lectins and structural families where possible; compare motif/tree and mutation baselines; report parsing, graph validity and biological plausibility separately; measure exact copies, nearest neighbors, diversity and condition satisfaction; and freeze the scorer. A second scorer or held-out assay could expose exploitation. Without experiments, conclusions must concern predicted scores, not actual binding.
 
-The most feasible redesign is a **small motif-conditioned glycan structure generator** using an openly licensed structure corpus, with an explicitly limited vocabulary and a grammar whose rules can be stated and tested. That version would ask whether a model can produce diverse, valid structures containing a specified motif and generalize beyond exact training examples. It would not claim to design binders. The lectin-binding objective could remain a future extension once a suitable open measurement table, a robust held-out predictor and a realistic validation plan are established. This redesign changes the scientific question, so it would need approval from my tutor before I treat it as the project direction.
+The most feasible redesign is a **small motif-conditioned generator** trained on openly licensed structures with a limited vocabulary and testable grammar. It would ask whether the model can generate diverse, valid structures containing a motif and generalize beyond exact training examples—not design binders. Binding could be a later extension after finding open measurements, validating an out-of-family predictor and planning realistic validation. Since this changes the question, I would first discuss it with my tutor.
 
 ## 9. Limitations, risks and responsible claims
 
-My literature search was broad but not exhaustive. Some papers are preprints, some repositories change over time, and a repository’s source code license does not automatically cover every data file. The sizes and counts above are tied to the cited paper or release snapshot and sometimes differ between paper and repository, as in GlycanGT and SweetTalk. Those discrepancies should be preserved, not silently reconciled.
+My search was not exhaustive. Some work is preprint-only; repositories change; code licenses do not necessarily cover data. Counts refer to cited snapshots and can differ between papers and releases, as with GlycanGT and SweetTalk.
 
 The central scientific risks are:
 
@@ -140,15 +138,15 @@ The central scientific risks are:
 - **Memorization and leakage:** related branches or canonical-equivalent structures can cross random splits unless structure-aware splitting is used.
 - **Practical validation:** synthesis and experimental binding assays may be outside the resources of a student final project.
 
-For those reasons, I will describe generated outputs, if any are later made, as **candidate structures with predicted scores**, not as validated binders or therapeutic leads.
+I would describe any outputs as **candidate structures with predicted scores**, not validated binders or therapeutic leads.
 
 ## 10. Conclusion: what I learned and decided
 
-I started with the belief that binding classifiers might make a natural starting point for a generator. They did, but they also exposed the limitations of the idea. The available binding table is not a large collection of unique glycan structures; the measurement licensing needs separate attention; existing work already covers several neighboring forms of glycan generation and inference; and no tool I reviewed could certify every level of glycan validity required by the functional claim. The researchers I contacted generally found the question interesting, while independently raising many of these same concerns.
+Binding predictors were a natural starting point, but exposed the idea’s limits: the data contain relatively few unique structures, measurement rights need checking, neighboring generation and inference work exists, and no reviewed tool certifies all validity levels required. Researchers found the question interesting while raising the same concerns.
 
-My conclusion is therefore specific: **the original project—generate whole glycan structures conditioned on a target lectin embedding and rank by predicted binding—is not yet a good final-project choice under the course’s stated pass/fail requirements.** I cannot claim it passes the validity, open functional-data or measured compute-feasibility criteria, and I have not completed the required smoke test. The project idea is scientifically interesting, but interest is not enough to make this version executable or evaluable.
+My conclusion is specific: **generating whole glycans from a target lectin embedding and ranking by predicted binding is not yet a good final project under the stated requirements.** I cannot show it passes validity, open-data or compute criteria, and the smoke test remains undone. The question is interesting, but this version is not yet demonstrably executable or evaluable.
 
-What I would keep is the core question of controlled generation under meaningful structural constraints. What I would change is the immediate target: either narrow to open structure data and motif control, or first complete the missing licensing, validation and smoke-test work before asking the tutor to approve the binding-conditioned version. This is how the research journey changed my project: from assuming a model could simply reverse a classifier, to recognizing that a credible generator needs trustworthy data, explicit grammar, honest evaluation and evidence that its outputs mean what the score says they mean.
+I would keep controlled generation under structural constraints, but narrow to open structures and motif control—or first resolve licensing, validation and smoke-test gaps before seeking approval for the functional version. My thinking moved from “reverse the classifier” to recognizing that credible generation needs trustworthy data, explicit rules and evidence that scores mean what they claim.
 
 ---
 
@@ -169,7 +167,7 @@ What I would keep is the core question of controlled generation under meaningful
 
 ## Appendix B. Primary-source reading log (selected)
 
-The linked articles and repositories are the primary sources used for this report. The detailed notes, including source-by-source access, license, size, model and compute caveats, are in [`glycan_np_audit.md`](glycan_np_audit.md) and [`glycan_project.md`](glycan_project.md).
+The linked papers and repositories are the primary sources. Detailed access, licensing, size, model and compute notes are in [`glycan_np_audit.md`](glycan_np_audit.md) and [`glycan_project.md`](glycan_project.md).
 
 | Work | Main contribution to my understanding |
 |---|---|
@@ -191,11 +189,11 @@ The linked articles and repositories are the primary sources used for this repor
 
 ## Appendix C. AI-use and verification note
 
-AI assistants were used during literature discovery, organizing the comparison, extracting repository and dataset metadata, drafting and editing this report. The exact prompt history should be added from the project’s saved conversations if the tutor requires a verbatim prompt log; I have not reconstructed exact prompts from memory. AI-generated citations, counts and interpretations were treated as leads, not final evidence. I checked claims against the cited papers, official repositories, Zenodo records and dataset pages, and corrected important distinctions: LectinOracle rows are interaction measurements rather than unique glycans; GlycanGT’s paper and repository differ by one structure; GlycoBART is spectrum-conditioned; GlycanGT completes a supplied graph; and SweetFold conditions on an existing glycan topology. Remaining caveats are stated in the report rather than filled with guesses. The human author should spot-check each linked source again before final submission, as the course guide requires.
+AI assistants helped with literature discovery, comparison tables, metadata extraction, drafting and editing. I have not reconstructed exact prompts; add them from saved conversations if a verbatim log is required. AI claims were treated as leads and checked against papers, official repositories and dataset records. Corrections included distinguishing interaction rows from unique glycans, noting GlycanGT’s one-record discrepancy, and separating spectrum-conditioned GlycoBART, graph-completion GlycanGT and topology-conditioned SweetFold. The course guide requires the human author to spot-check every source before submission.
 
 ## Appendix D. Researcher outreach record
 
-I compiled a 49-person contact list from authors of relevant projects. The full list, affiliations/project roles and public professional contact sources are in [`glycan_research_contacts.md`](../glycan_research_contacts.md) and [`glycan_research_contacts.csv`](../glycan_research_contacts.csv). The substantive respondents and the principal point I took from each are recorded in Section 6. Email replies informed my framing but are expert opinions, not substitutes for published evidence. The contact file should be used for any exact sent-message count; this report does not claim a verified total number of delivered messages.
+The 49-person contact list, project roles and public contact sources are in [`glycan_research_contacts.md`](../glycan_research_contacts.md) and [`glycan_research_contacts.csv`](../glycan_research_contacts.csv). Replies are expert opinions, not published evidence. I have not verified the number of delivered messages.
 
 ## Appendix E. Proposed smoke-test checklist if the scope is reopened
 
